@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">QuickBall</string>
+    <string name="accessibility_description">Show floating ball, capture screenshots, tap Send in Gemini, and dodge the keyboard</string>
+</resources>
