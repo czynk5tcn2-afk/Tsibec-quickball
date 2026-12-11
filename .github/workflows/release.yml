@@ -1,0 +1,62 @@
+# Builds the APK and attaches it to a GitHub Release named after VERSION.
+# Run it from the Actions tab (Run workflow) or by pushing a tag like v0.1.6.
+# Signing: if the repository secrets QUICKBALL_KEYSTORE_B64 (base64 of a PKCS12 keystore)
+# and QUICKBALL_KS_PASS are set, they are used. Otherwise a throwaway key is made for this run,
+# so a later release cannot be installed over an earlier one without uninstalling first.
+name: Release APK
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Android build tools
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;37.0.0" "platforms;android-34" > /dev/null
+
+      - name: Signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.QUICKBALL_KEYSTORE_B64 }}
+          KS_PASS_SECRET: ${{ secrets.QUICKBALL_KS_PASS }}
+        run: |
+          mkdir -p keystore
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KS_PASS_SECRET" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > keystore/quickball.p12
+            printf '%s' "$KS_PASS_SECRET" > keystore/password.txt
+          else
+            PASS="$(openssl rand -hex 16)"
+            echo "::add-mask::$PASS"
+            keytool -genkeypair -keystore keystore/quickball.p12 -storetype PKCS12 \
+              -storepass "$PASS" -keypass "$PASS" -alias quickball -keyalg RSA -keysize 2048 \
+              -validity 10000 -dname "CN=QuickBall" > /dev/null
+            printf '%s' "$PASS" > keystore/password.txt
+          fi
+
+      - name: Build
+        run: ./build.sh
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="$(tr -d '[:space:]' < VERSION)"
+          TAG="v$V"
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "QuickBall $V" \
+              --notes "Install the APK on Android 11 or later, then turn on QuickBall under Settings > Accessibility."
+          fi
+          gh release upload "$TAG" "build/quickball-$V.apk" --clobber
