@@ -3,15 +3,22 @@
 # Signing: if the repository secrets QUICKBALL_KEYSTORE_B64 (base64 of a PKCS12 keystore)
 # and QUICKBALL_KS_PASS are set, they are used. Otherwise a throwaway key is made for this run,
 # so a later release cannot be installed over an earlier one without uninstalling first.
+# Every push to main also builds it and keeps the APK as a downloadable artifact of that run (no Release).
 name: Release APK
 
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     tags: ['v*']
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE']
 
 permissions:
   contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
 jobs:
   apk:
@@ -49,7 +56,15 @@ jobs:
       - name: Build
         run: ./build.sh
 
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: quickball-apk
+          path: build/quickball-*.apk
+          if-no-files-found: error
+
       - name: Publish
+        if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
